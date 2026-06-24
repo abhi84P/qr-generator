@@ -1,0 +1,17 @@
+﻿<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <ItemGroup>
+    <ProjectReference Include="..\QrGenerator.Infrastructure\QrGenerator.Infrastructure.csproj" />
+    <ProjectReference Include="..\QrGenerator.Application\QrGenerator.Application.csproj" />
+    <ProjectReference Include="..\QrGenerator.Domain\QrGenerator.Domain.csproj" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <BlazorDisableThrowNavigationException>true</BlazorDisableThrowNavigationException>
+    <UserSecretsId>c6d7cb17-3b46-4ab5-a7a0-32fca5e2faa5</UserSecretsId>
+  </PropertyGroup>
+
+</Project>

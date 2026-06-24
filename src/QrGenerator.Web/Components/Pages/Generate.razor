@@ -1,0 +1,138 @@
+@page "/"
+@rendermode InteractiveServer
+@using QrGenerator.Application.Abstractions
+@using QrGenerator.Application.Qr
+@using QrGenerator.Domain
+@inject IQrPayloadBuilderRegistry Registry
+@inject IQrEncoder Encoder
+
+<PageTitle>QR Generator</PageTitle>
+
+<h1>Generate QR Code</h1>
+
+<div class="row g-4">
+    <div class="col-md-6">
+        <div class="mb-3">
+            <label class="form-label">QR Type</label>
+            <select class="form-select" value="@_selectedType" @onchange="OnTypeChanged">
+                @foreach (var builder in Registry.All)
+                {
+                    <option value="@builder.Type">@builder.DisplayName</option>
+                }
+            </select>
+        </div>
+
+        @foreach (var field in _current.Schema)
+        {
+            <div class="mb-3">
+                <label class="form-label">
+                    @field.Label
+                    @if (field.Required)
+                    {
+                        <span class="text-danger">*</span>
+                    }
+                </label>
+                @switch (field.Kind)
+                {
+                    case QrFieldKind.MultiLine:
+                        <textarea class="form-control" rows="3"
+                                  value="@GetValue(field.Name)"
+                                  @oninput="e => SetValue(field.Name, e.Value)"></textarea>
+                        break;
+                    case QrFieldKind.Select:
+                        <select class="form-select"
+                                value="@GetValue(field.Name)"
+                                @onchange="e => SetValue(field.Name, e.Value)">
+                            <option value="">-- select --</option>
+                            @foreach (var option in field.Options ?? [])
+                            {
+                                <option value="@option">@option</option>
+                            }
+                        </select>
+                        break;
+                    default:
+                        <input class="form-control" type="@InputType(field.Kind)"
+                               value="@GetValue(field.Name)"
+                               @oninput="e => SetValue(field.Name, e.Value)" />
+                        break;
+                }
+            </div>
+        }
+
+        <button class="btn btn-primary" @onclick="BuildQr">Generate</button>
+
+        @if (_error is not null)
+        {
+            <div class="alert alert-danger mt-3">@_error</div>
+        }
+    </div>
+
+    <div class="col-md-6">
+        @if (_pngBase64 is not null)
+        {
+            <div class="text-center">
+                <img src="data:image/png;base64,@_pngBase64" alt="QR code" class="img-fluid border p-2" />
+                <div class="mt-3">
+                    <a class="btn btn-outline-secondary" download="qr-code.png"
+                       href="data:image/png;base64,@_pngBase64">Download PNG</a>
+                </div>
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    private QrType _selectedType;
+    private IQrPayloadBuilder _current = default!;
+    private readonly Dictionary<string, string?> _values = new();
+    private string? _pngBase64;
+    private string? _error;
+
+    protected override void OnInitialized()
+    {
+        _selectedType = Registry.All[0].Type;
+        SelectType(_selectedType);
+    }
+
+    private void OnTypeChanged(ChangeEventArgs e)
+    {
+        if (Enum.TryParse<QrType>(e.Value?.ToString(), out var type))
+            SelectType(type);
+    }
+
+    private void SelectType(QrType type)
+    {
+        _selectedType = type;
+        _current = Registry.Resolve(type);
+        _values.Clear();
+        _pngBase64 = null;
+        _error = null;
+    }
+
+    private string GetValue(string name) => _values.GetValueOrDefault(name) ?? string.Empty;
+
+    private void SetValue(string name, object? value) => _values[name] = value?.ToString();
+
+    private void BuildQr()
+    {
+        _error = null;
+        try
+        {
+            var payload = _current.Build(_values);
+            _pngBase64 = Convert.ToBase64String(Encoder.EncodePng(payload));
+        }
+        catch (Exception ex)
+        {
+            _pngBase64 = null;
+            _error = ex.Message;
+        }
+    }
+
+    private static string InputType(QrFieldKind kind) => kind switch
+    {
+        QrFieldKind.Email => "email",
+        QrFieldKind.Url => "url",
+        QrFieldKind.Tel => "tel",
+        _ => "text"
+    };
+}

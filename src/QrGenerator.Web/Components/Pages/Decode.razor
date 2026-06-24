@@ -1,0 +1,150 @@
+@page "/decode"
+@rendermode InteractiveServer
+@using QrGenerator.Application.Abstractions
+@using QrGenerator.Domain
+@inject IQrDecoder Decoder
+@inject IEnumerable<IDocumentExporter> Exporters
+@inject IEmailSender EmailSender
+@inject IJSRuntime Js
+
+<PageTitle>Decode QR</PageTitle>
+
+<h1>Decode QR Code</h1>
+
+<div class="mb-3">
+    <label class="form-label">Upload QR image (PNG/JPG, max @(MaxBytes / 1024 / 1024) MB)</label>
+    <InputFile class="form-control" accept="image/png,image/jpeg" OnChange="OnFileSelected" />
+</div>
+
+@if (_error is not null)
+{
+    <div class="alert alert-danger">@_error</div>
+}
+
+@if (_decoded is not null)
+{
+    <div class="card mb-3">
+        <div class="card-header">Decoded result @TypeBadge(_decoded.RecognizedType)</div>
+        <div class="card-body">
+            @if (_decoded.Fields.Count == 0)
+            {
+                <pre class="mb-0">@_decoded.RawText</pre>
+            }
+            else
+            {
+                <dl class="row mb-0">
+                    @foreach (var field in _decoded.Fields)
+                    {
+                        <dt class="col-sm-3">@field.Label</dt>
+                        <dd class="col-sm-9">@field.Value</dd>
+                    }
+                </dl>
+            }
+        </div>
+    </div>
+
+    <div class="mb-3">
+        @foreach (var exporter in Exporters)
+        {
+            <button class="btn btn-outline-secondary me-2" @onclick="() => Export(exporter)">
+                Export @exporter.Format
+            </button>
+        }
+    </div>
+
+    <div class="card">
+        <div class="card-header">Email decoded info</div>
+        <div class="card-body">
+            <div class="input-group">
+                <input class="form-control" type="email" placeholder="recipient@example.com"
+                       value="@_emailTo" @oninput="e => _emailTo = e.Value?.ToString()" />
+                <button class="btn btn-primary" @onclick="SendEmail" disabled="@_sending">
+                    @(_sending ? "Sending..." : "Send")
+                </button>
+            </div>
+            @if (_emailStatus is not null)
+            {
+                <div class="form-text @(_emailOk ? "text-success" : "text-danger")">@_emailStatus</div>
+            }
+        </div>
+    </div>
+}
+
+@code {
+    private const long MaxBytes = 5 * 1024 * 1024;
+
+    private DecodedQr? _decoded;
+    private string? _error;
+    private string? _emailTo;
+    private string? _emailStatus;
+    private bool _emailOk;
+    private bool _sending;
+
+    private async Task OnFileSelected(InputFileChangeEventArgs e)
+    {
+        _error = null;
+        _decoded = null;
+        _emailStatus = null;
+
+        try
+        {
+            await using var stream = e.File.OpenReadStream(MaxBytes);
+            using var buffer = new MemoryStream();
+            await stream.CopyToAsync(buffer);
+            buffer.Position = 0;
+
+            _decoded = Decoder.Decode(buffer);
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+    }
+
+    private async Task Export(IDocumentExporter exporter)
+    {
+        if (_decoded is null)
+            return;
+
+        var result = exporter.Export(_decoded);
+        await Js.InvokeVoidAsync("downloadFile", result.FileName, result.ContentType,
+            Convert.ToBase64String(result.Content));
+    }
+
+    private async Task SendEmail()
+    {
+        if (_decoded is null || string.IsNullOrWhiteSpace(_emailTo))
+        {
+            _emailOk = false;
+            _emailStatus = "Enter a recipient address.";
+            return;
+        }
+
+        _sending = true;
+        _emailStatus = null;
+        try
+        {
+            var body = _decoded.Fields.Count == 0
+                ? _decoded.RawText
+                : string.Join("\n", _decoded.Fields.Select(f => $"{f.Label}: {f.Value}"));
+
+            await EmailSender.SendAsync(new EmailMessage(_emailTo!, "Decoded QR Code", body));
+            _emailOk = true;
+            _emailStatus = "Email sent.";
+        }
+        catch (Exception ex)
+        {
+            _emailOk = false;
+            _emailStatus = ex.Message;
+        }
+        finally
+        {
+            _sending = false;
+        }
+    }
+
+    private static MarkupString TypeBadge(QrType? type)
+        => type is null
+            ? new MarkupString("<span class=\"badge bg-secondary\">Raw text</span>")
+            : new MarkupString($"<span class=\"badge bg-success\">{type}</span>");
+}
